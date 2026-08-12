@@ -98,7 +98,8 @@ The binary is self-testing: it ingests a batch, proves pointer identity across t
 - [x] Stateful `Ingester` handle — bundles `MemTable` + `stream_id` into one object; `emplace`/`ingest()` never expose a raw `stream_id` to callers
 - [x] Found a real data race under concurrency (ThreadSanitizer-verified, `ZCPY_ENABLE_TSAN` CMake option) — `Ingester::ingest()`'s unsynchronized counter causes a stuck-loop bug under concurrent callers
 - [x] `LockFreeQueue` scaffolded — fixed-capacity producer-side `push` via atomic `fetch_add`, no wraparound/consumer yet (stage 1 of the single-writer plan)
-- [ ] Dedicated writer thread draining the queue — the only caller of `Ingester::emplace`/`ingest()`, guaranteeing order without locks (stage 2)
+- [x] Dedicated writer thread draining the queue — the only caller of `Ingester::emplace`/`ingest()`, guaranteeing order without locks (stage 2)
+- [x] Multi-stream concurrency proof: three independent producer/writer/stream pipelines, 1000/1000/1000 packets committed, zero rejections
 - [ ] Ring-buffer wraparound for indefinite queue operation (stage 3)
 
 ## Progress log

@@ -1,5 +1,6 @@
 #include "zcpy/memtable.hpp"
 #include "zcpy/ingester.hpp"
+#include "zcpy/queue.hpp"
 
 // cxx-generated header: defines TelemetryPacket (in namespace zcpy) and
 // declares `zcpy::ingest_packets(rust::Slice<const TelemetryPacket>) -> size_t`.
@@ -10,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <thread>
+#include <optional>
 
 
 int main() {
@@ -133,41 +135,88 @@ int main() {
     
     std::printf("[C++] TEST ingest_packets  → %zu accepted\n", test_ingest);
     std::printf("[C++] NVDA ingest_packets  → %zu accepted\n", nvda_ingest);
+    
 
-    std::thread t1 ([&test, &base]() {
-         for (std::uint64_t i = 0; i < 1000; ++i) {
-        test.emplace(
-            base + i * 1'000ULL,          // t0 + i * 1 microsecond
-            static_cast<double>(i) * 0.1  // synthetic signal ramp
-        );
-        test.ingest();
+    zcpy::Ingester stream_a{"stream_a.bin", 10000, 3};
+    zcpy::Ingester stream_b{"stream_b.bin", 10000, 4};
+    zcpy::Ingester stream_c{"stream_c.bin", 10000, 5};
+    zcpy::LockFreeQueue queue_a(10000);
+    zcpy::LockFreeQueue queue_b(10000);
+    zcpy::LockFreeQueue queue_c(10000);
+    std::atomic<bool> producers_done_a{false};
+    std::atomic<bool> producers_done_b{false};
+    std::atomic<bool> producers_done_c{false};
+
+    std::thread t1 ([&base, &queue_a]() {
+        for (std::uint64_t i = 0; i < 1000; ++i) {
+            zcpy::TelemetryPacket t1_packet = {.timestamp_ns = base + i * 1'000ULL, .value = static_cast<double>(i) * 0.1 };
+            queue_a.push(t1_packet);
+        }
+
+    });
+
+    std::thread t2 ([&base, &queue_b]() {
+        for (std::uint64_t i = 0; i < 1000; ++i) {
+            zcpy::TelemetryPacket t2_packet = {.timestamp_ns = base + i * 1'000ULL, .value = static_cast<double>(i) * 0.1 };
+            queue_b.push(t2_packet);
         }
     });
 
-    std::thread t2 ([&test, &base]() {
-         for (std::uint64_t i = 0; i < 1000; ++i) {
-        test.emplace(
-            base + i * 1'000ULL,          // t0 + i * 1 microsecond
-            static_cast<double>(i) * 0.1  // synthetic signal ramp
-        );
-        test.ingest();
+    std::thread t3 ([&base, &queue_c]() {
+        for (std::uint64_t i = 0; i < 1000; ++i) {
+            zcpy::TelemetryPacket t3_packet = {.timestamp_ns = base + i * 1'000ULL, .value = static_cast<double>(i) * 0.1 };
+            queue_c.push(t3_packet);
         }
     });
 
-    std::thread t3 ([&test, &base]() {
-         for (std::uint64_t i = 0; i < 1000; ++i) {
-        test.emplace(
-            base + i * 1'000ULL,          // t0 + i * 1 microsecond
-            static_cast<double>(i) * 0.1  // synthetic signal ramp
-        );
-        test.ingest();
+    std::thread t4 ([&stream_a, &queue_a, &producers_done_a]() {
+        while (true) {
+            if (auto packet = queue_a.pop()) {
+                stream_a.emplace(packet->timestamp_ns, packet->value);
+                stream_a.ingest();
+            } else if (producers_done_a) {
+                break;
+            }
+        }
+    });
+
+    std::thread t5 ([&stream_b, &queue_b, &producers_done_b]() {
+        while (true) {
+            if (auto packet = queue_b.pop()) {
+                stream_b.emplace(packet->timestamp_ns, packet->value);
+                stream_b.ingest();
+            } else if (producers_done_b) {
+                break;
+            }
+        }
+    });
+
+    std::thread t6 ([&stream_c, &queue_c, &producers_done_c]() {
+        while (true) {
+            if (auto packet = queue_c.pop()) {
+                stream_c.emplace(packet->timestamp_ns, packet->value);
+                stream_c.ingest();
+            } else if (producers_done_c) {
+                break;
+            }
         }
     });
     
 
     t1.join();
+    producers_done_a = true;
     t2.join();
+    producers_done_b = true;
     t3.join();
+    producers_done_c = true;
+    
+    t4.join();
+    t5.join();
+    t6.join();
+
+    std::printf("[C++] Stream A committed: %zu packets\n", stream_a.committed());
+    std::printf("[C++] Stream B committed: %zu packets\n", stream_b.committed());
+    std::printf("[C++] Stream C committed: %zu packets\n", stream_c.committed());
 
     return EXIT_SUCCESS;
 }

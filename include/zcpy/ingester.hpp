@@ -12,6 +12,7 @@ namespace zcpy {
         Ingester(const std::string& filename, std::size_t capacity, const uint32_t stream_id);
         bool emplace(uint64_t timestamp_ns, double value);
         std::size_t ingest();  
+        [[nodiscard]] std::size_t committed() const { return table_.size(); }
     private:
         zcpy::MemTable table_;
         uint32_t stream_id_;
