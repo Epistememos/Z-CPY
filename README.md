@@ -100,6 +100,7 @@ The binary is self-testing: it ingests a batch, proves pointer identity across t
 - [x] `LockFreeQueue` scaffolded — fixed-capacity producer-side `push` via atomic `fetch_add`, no wraparound/consumer yet (stage 1 of the single-writer plan)
 - [x] Dedicated writer thread draining the queue — the only caller of `Ingester::emplace`/`ingest()`, guaranteeing order without locks (stage 2)
 - [x] Multi-stream concurrency proof: three independent producer/writer/stream pipelines, 1000/1000/1000 packets committed, zero rejections
+- [x] Ring-buffer wraparound (stage 3) — power-of-2 bitmask indexing, `release`/`acquire`-paired `tail_`, proven under real backpressure: 1000 packets through a 256-capacity queue, zero drops
 - [ ] Ring-buffer wraparound for indefinite queue operation (stage 3)
 
 ## Progress log

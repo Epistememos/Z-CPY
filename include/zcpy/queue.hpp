@@ -14,6 +14,9 @@ namespace zcpy {
         private:
             std::atomic<std::size_t> head_;
             std::atomic<std::size_t> tail_;
+            std::size_t mask_;
+            std::size_t capacity_;
             std::vector<TelemetryPacket> storage_;
+
     };
 }

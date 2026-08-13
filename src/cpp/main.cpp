@@ -140,9 +140,9 @@ int main() {
     zcpy::Ingester stream_a{"stream_a.bin", 10000, 3};
     zcpy::Ingester stream_b{"stream_b.bin", 10000, 4};
     zcpy::Ingester stream_c{"stream_c.bin", 10000, 5};
-    zcpy::LockFreeQueue queue_a(10000);
-    zcpy::LockFreeQueue queue_b(10000);
-    zcpy::LockFreeQueue queue_c(10000);
+    zcpy::LockFreeQueue queue_a(16384);
+    zcpy::LockFreeQueue queue_b(256);
+    zcpy::LockFreeQueue queue_c(2048);
     std::atomic<bool> producers_done_a{false};
     std::atomic<bool> producers_done_b{false};
     std::atomic<bool> producers_done_c{false};
@@ -150,7 +150,9 @@ int main() {
     std::thread t1 ([&base, &queue_a]() {
         for (std::uint64_t i = 0; i < 1000; ++i) {
             zcpy::TelemetryPacket t1_packet = {.timestamp_ns = base + i * 1'000ULL, .value = static_cast<double>(i) * 0.1 };
-            queue_a.push(t1_packet);
+             while (!queue_a.push(t1_packet)) {
+            // queue_a is full, wait for the consumer to free a slot
+            }
         }
 
     });
@@ -158,14 +160,18 @@ int main() {
     std::thread t2 ([&base, &queue_b]() {
         for (std::uint64_t i = 0; i < 1000; ++i) {
             zcpy::TelemetryPacket t2_packet = {.timestamp_ns = base + i * 1'000ULL, .value = static_cast<double>(i) * 0.1 };
-            queue_b.push(t2_packet);
+            while (!queue_b.push(t2_packet)) {
+                // queue_b is full, wait for the consumer to free a slot
+            }
         }
     });
 
     std::thread t3 ([&base, &queue_c]() {
         for (std::uint64_t i = 0; i < 1000; ++i) {
             zcpy::TelemetryPacket t3_packet = {.timestamp_ns = base + i * 1'000ULL, .value = static_cast<double>(i) * 0.1 };
-            queue_c.push(t3_packet);
+             while (!queue_c.push(t3_packet)) {
+            // queue_c is full, wait for the consumer to free a slot
+            }
         }
     });
 
