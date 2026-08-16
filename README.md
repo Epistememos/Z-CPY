@@ -101,7 +101,8 @@ The binary is self-testing: it ingests a batch, proves pointer identity across t
 - [x] Dedicated writer thread draining the queue — the only caller of `Ingester::emplace`/`ingest()`, guaranteeing order without locks (stage 2)
 - [x] Multi-stream concurrency proof: three independent producer/writer/stream pipelines, 1000/1000/1000 packets committed, zero rejections
 - [x] Ring-buffer wraparound (stage 3) — power-of-2 bitmask indexing, `release`/`acquire`-paired `tail_`, proven under real backpressure: 1000 packets through a 256-capacity queue, zero drops
-- [ ] Ring-buffer wraparound for indefinite queue operation (stage 3)
+- [x] `MemTable`/`Ingester::nearFull()` — detects 80%-capacity threshold, first piece of the high-water-mark flush signal
+- [ ] Decide + implement the flush action itself (immutable segment + fresh `MemTable`), extend `query()` across multiple segments, eventual compaction
 
 ## Progress log
 

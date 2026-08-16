@@ -5,6 +5,14 @@ Newest first.
 
 ---
 
+## 2026-08-15 — MemTable::nearFull(): the entry point into compaction
+
+**Built:** `MemTable::nearFull()` — the first piece of the "high-water-mark flush signal" item, the oldest, biggest, least-defined item left on the roadmap (background compaction). Reports `true` once `size_` crosses 80% of `capacity_`, using the same `acquire` load already used by `size()`/`committed_view()`/`query()` for consistency (with the same caveat those already carry: `emplace`'s `fetch_add` is still only `relaxed`, so the pairing is imperfect but consistent with existing convention). `Ingester::nearFull()` added as a thin `const` delegation, matching `committed()`.
+
+**Scoped deliberately small:** this is genuinely the biggest item on the roadmap — deciding what "flush" means (write to an immutable segment + start a fresh `MemTable`), extending `query()` to search across multiple segments, and eventual compaction (merging old segments) are all still ahead, likely each its own session. Today was just the detection piece, the natural, self-contained entry point.
+
+**Bugs caught before shipping, same familiar classes:** `[[nodisacrd]]` typo (silently ignored by the compiler rather than erroring, since unknown attributes are ignored — would have silently lost the discard-warning protection); `Ingester::nearFull()`'s definition initially missing the `Ingester::` scope qualifier (same class of bug as the very first `emplace`/`ingest` definitions); declaration/definition `const` mismatch between the header and `.cpp`.
+
 ## 2026-08-12 — Ring-buffer wraparound, proven under real concurrent load
 
 **Built:** stage 3 of the `LockFreeQueue` plan — actual wraparound instead of a queue that fills once and stays full. `head_`/`tail_` stay as plain ever-increasing counters; wrapping happens only at the point of indexing into `storage_`, via `slot & mask_` (bitmask) instead of `slot % capacity` (modulo) — valid only because capacity is required to be a power of 2, enforced with an `assert` in the constructor. `push`'s overflow check changed from "have I ever exceeded capacity" to "are there already `capacity` many *unconsumed* items right now" (`slot - tail_.load(acquire) >= capacity_`), which meant `push` now needs to read `tail_` for the first time. Fixed the resulting acquire/release gap: `pop`'s `tail_.fetch_add` was `relaxed`, with nothing for `push`'s `acquire` load to actually pair with — changed to `release`, closing a real (if previously latent) race where a producer could start overwriting a slot before the consumer's read of the old data in that slot had actually finished, corrupting the packet mid-read.

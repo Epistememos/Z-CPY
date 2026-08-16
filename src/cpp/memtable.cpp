@@ -69,14 +69,20 @@ bool MemTable::emplace(std::uint64_t timestamp_ns, double value) noexcept {
     return true;
 }
 
-std::span<const TelemetryPacket> MemTable::committed_view() const noexcept {
-    return {storage_, size_.load(std::memory_order_acquire)};
-}
-
 void MemTable::flush() noexcept {
     // Flush the memory-mapped file to disk
     msync(storage_, capacity_ * sizeof(TelemetryPacket), MS_ASYNC);
 }
+
+bool MemTable::nearFull() const noexcept {
+    return size_.load(std::memory_order_acquire) >= capacity_ * 0.8;
+}
+
+std::span<const TelemetryPacket> MemTable::committed_view() const noexcept {
+    return {storage_, size_.load(std::memory_order_acquire)};
+}
+
+
 
 std::span<const TelemetryPacket> MemTable::query(uint64_t start_ns, uint64_t end_ns) const noexcept {
     // Return a view of the committed records within the specified time range

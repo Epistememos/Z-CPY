@@ -23,4 +23,8 @@ namespace zcpy {
         return accepted;
     }
 
+    bool Ingester::nearFull() const {
+        return table_.nearFull();
+    }
+
 }
