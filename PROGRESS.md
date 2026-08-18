@@ -5,6 +5,16 @@ Newest first.
 
 ---
 
+## 2026-08-17 — Compaction design decisions, no code yet
+
+**Decided, not yet built:** two real design questions for the flush action (piece 2 of the compaction work), settled before writing anything.
+
+**Flush runs on the existing single-writer thread, not a new background thread.** The whole point of the `LockFreeQueue`/single-writer arc was guaranteeing only one thread ever touches a stream's `MemTable`. A separate flush thread would need to read `storage_` while the writer thread might still be calling `emplace()`, reopening the exact concurrent-access problem already solved. Checking `nearFull()` inside the writer's existing loop (e.g., right after `ingest()`) keeps that guarantee for free.
+
+**`Ingester::table_` needs to become `std::unique_ptr<MemTable>`, not a plain value member.** `MemTable` has deleted copy *and* move constructors — `table_` as a plain value can never be reassigned to a new instance once constructed. Swapping in a fresh `MemTable` when the old one flushes requires a `unique_ptr` (same pattern `amd_table`/`nvda_table` used before `Ingester` existed) — the pointer can be reassigned even though the object it points to still can't be copied or moved.
+
+**Still open:** whether a frozen segment gets its own dedicated read-only type (a `Segment` class exposing only `query`/`committed_view`/`size`, no `emplace` — structural guarantee, same reasoning that justified building `Ingester` in the first place) or just reuses `MemTable` by convention ("don't call emplace on this one anymore" — a promise, not a guarantee). Leaning toward the dedicated type for consistency with `Ingester`'s own precedent, not yet decided.
+
 ## 2026-08-15 — MemTable::nearFull(): the entry point into compaction
 
 **Built:** `MemTable::nearFull()` — the first piece of the "high-water-mark flush signal" item, the oldest, biggest, least-defined item left on the roadmap (background compaction). Reports `true` once `size_` crosses 80% of `capacity_`, using the same `acquire` load already used by `size()`/`committed_view()`/`query()` for consistency (with the same caveat those already carry: `emplace`'s `fetch_add` is still only `relaxed`, so the pairing is imperfect but consistent with existing convention). `Ingester::nearFull()` added as a thin `const` delegation, matching `committed()`.
