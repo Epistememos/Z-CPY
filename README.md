@@ -84,7 +84,7 @@ The binary is self-testing: it ingests a batch, proves pointer identity across t
 - [x] mmap-backed MemTable with startup recovery and explicit flush
 - [x] Monotonic-timestamp ingestion gate, persistent across restarts
 - [x] **Write-ahead log** — append-before-acknowledge with fsync; torn-tail detection and repair on startup; crash replay rebuilds memtable from WAL when memtable is missing or incomplete
-- [ ] High-water-mark flush signal (background compaction trigger)
+- [x] High-water-mark flush signal — `nearFull()` detects 80% threshold; `Ingester::flush()` freezes the current `MemTable` into an immutable `Segment` and swaps in a fresh one
 - [x] Read path: binary-searched time-range scans over the mmap (zero-copy reads)
 - [x] Read-path benchmark: `MemTable::query` — 81.1 ns mean, 125 ns p99 over 5M packets
 - [x] Write-path benchmark (Google Benchmark, C++): `MemTable::emplace` — 29.3 ns mean, 42 ns p99
@@ -102,7 +102,10 @@ The binary is self-testing: it ingests a batch, proves pointer identity across t
 - [x] Multi-stream concurrency proof: three independent producer/writer/stream pipelines, 1000/1000/1000 packets committed, zero rejections
 - [x] Ring-buffer wraparound (stage 3) — power-of-2 bitmask indexing, `release`/`acquire`-paired `tail_`, proven under real backpressure: 1000 packets through a 256-capacity queue, zero drops
 - [x] `MemTable`/`Ingester::nearFull()` — detects 80%-capacity threshold, first piece of the high-water-mark flush signal
-- [ ] Decide + implement the flush action itself (immutable segment + fresh `MemTable`), extend `query()` across multiple segments, eventual compaction
+- [x] `Ingester::table_` → `std::unique_ptr<MemTable>` — prerequisite for runtime swap; `Segment` class introduced as a dedicated read-only type (only `query`/`committed_view`/`size` — no `emplace`)
+- [ ] Wire `flush()` into the writer loop (`nearFull()` check after each `ingest()` call)
+- [ ] Extend `query()` across all segments (frozen + live)
+- [ ] Compaction: merge old segments into fewer, larger ones
 
 ## Progress log
 

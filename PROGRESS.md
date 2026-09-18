@@ -5,6 +5,22 @@ Newest first.
 
 ---
 
+## 2026-09-17 — Segment class + Ingester::flush(): the flush action wired up
+
+**Built:** three pieces of the flush action that have been on the roadmap since the `nearFull()` session.
+
+**`Ingester::table_` → `std::unique_ptr<MemTable>`** — the necessary prerequisite. `MemTable` has deleted copy and move constructors, so a plain value member can never be reassigned once constructed. The `unique_ptr` can be, even though the object it points to still can't be copied or moved. All access sites updated (`.` → `->`), constructor initializer updated to `std::make_unique<MemTable>(...)`, `filename_` and `capacity_` added as private members so `flush()` can recreate the table without knowing the caller's construction arguments. Same pattern `amd_table`/`nvda_table` used before `Ingester` existed.
+
+**`Segment` class** (`include/zcpy/segment.hpp`, `src/cpp/segment.cpp`) — a dedicated read-only type for frozen tables, consistent with the design decision made last session (structural guarantee over convention, same reasoning that justified `Ingester`). Exposes only `query`, `committed_view`, and `size` — no `emplace`. Wraps a `std::unique_ptr<MemTable>` taken by move at construction; all three methods delegate directly to it. Registered in both `zcpy_engine` and `zcpy_bench` CMake targets.
+
+**`Ingester::flush()`** — moves `table_` into a new `Segment`, pushes it onto `segments_` (a `std::vector<Segment>`), swaps `table_` to a fresh `MemTable` via `make_unique`, and resets `ingested_count_` to 0. The `unique_ptr` move is load-bearing: `Segment`'s constructor takes ownership, so the old table is frozen the moment it enters the segment and the writer immediately has a clean table to work with.
+
+**Bugs caught before shipping:** `ingested_count_` misspelled as `ingester_count_` (would have compiled as a new undeclared variable in some contexts, or errored — either way a silent correctness bug); `std::string& filename_` as a reference member (would have dangled — the string passed to the constructor doesn't outlive it; changed to a plain value `std::string filename_`); `unique_ptr` copy attempt in `flush()` (`segments_.push_back(segment)` after constructing from a moved-from pointer — fixed with `std::move` at both the `Segment` construction and the `push_back`).
+
+**Still open:** `flush()` exists but nothing calls it yet — the writer loop in `main.cpp` needs a `nearFull()` check after each `ingest()` call. And `query()` currently searches only the live `MemTable`; once frozen segments accumulate, queries need to fan out across all of them.
+
+---
+
 ## 2026-08-17 — Compaction design decisions, no code yet
 
 **Decided, not yet built:** two real design questions for the flush action (piece 2 of the compaction work), settled before writing anything.
