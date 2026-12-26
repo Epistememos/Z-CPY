@@ -138,8 +138,8 @@ int main() {
     
 
     zcpy::Ingester stream_a{"stream_a.bin", 10000, 3};
-    zcpy::Ingester stream_b{"stream_b.bin", 10000, 4};
-    zcpy::Ingester stream_c{"stream_c.bin", 10000, 5};
+    zcpy::Ingester stream_b{"stream_b.bin", 100, 4};
+    zcpy::Ingester stream_c{"stream_c.bin", 1000, 5};
     zcpy::LockFreeQueue queue_a(16384);
     zcpy::LockFreeQueue queue_b(256);
     zcpy::LockFreeQueue queue_c(2048);
@@ -179,7 +179,9 @@ int main() {
         while (true) {
             if (auto packet = queue_a.pop()) {
                 stream_a.emplace(packet->timestamp_ns, packet->value);
-                stream_a.ingest();
+                if (stream_a.ingest() && stream_a.nearFull()) {
+                    stream_a.flush();
+                }
             } else if (producers_done_a) {
                 break;
             }
@@ -190,7 +192,9 @@ int main() {
         while (true) {
             if (auto packet = queue_b.pop()) {
                 stream_b.emplace(packet->timestamp_ns, packet->value);
-                stream_b.ingest();
+                if (stream_b.ingest() && stream_b.nearFull()) {
+                    stream_b.flush();
+                }
             } else if (producers_done_b) {
                 break;
             }
@@ -201,7 +205,9 @@ int main() {
         while (true) {
             if (auto packet = queue_c.pop()) {
                 stream_c.emplace(packet->timestamp_ns, packet->value);
-                stream_c.ingest();
+                if (stream_c.ingest() && stream_c.nearFull()) {
+                    stream_c.flush();
+                }
             } else if (producers_done_c) {
                 break;
             }
@@ -220,9 +226,15 @@ int main() {
     t5.join();
     t6.join();
 
-    std::printf("[C++] Stream A committed: %zu packets\n", stream_a.committed());
-    std::printf("[C++] Stream B committed: %zu packets\n", stream_b.committed());
-    std::printf("[C++] Stream C committed: %zu packets\n", stream_c.committed());
+    std::printf("[C++] Stream A committed: %zu packets\n", stream_a.total_committed());
+    std::printf("[C++] Stream B committed: %zu packets\n", stream_b.total_committed());
+    std::printf("[C++] Stream C committed: %zu packets\n", stream_c.total_committed());
+
+    if (stream_a.total_committed() != 1000 || stream_b.total_committed() != 1000 || stream_c.total_committed() != 1000) {
+        std::fputs("[C++] FAIL: a stream lost or duplicated packets\n", stderr);
+        return EXIT_FAILURE;
+    }
+    
 
     // Flush test
     zcpy::Ingester flush_test{"flush_test.bin", 10, 67};

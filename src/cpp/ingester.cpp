@@ -35,6 +35,15 @@ namespace zcpy {
         ingested_count_ = 0;
     }
 
+    std::size_t Ingester::total_committed() const {
+        std::size_t total_committed_count = 0;
+        for(const Segment &segment : segments_) {
+            total_committed_count += segment.size();
+        }
+        total_committed_count += table_->size();
+        return total_committed_count;
+    }
+
     
 
 

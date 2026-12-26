@@ -37,7 +37,7 @@ Writes are also appended to a per-stream log, `wal_<stream_id>.bin`, before ackn
 
 ### Flush and segments
 
-When a table reaches 80% of capacity, `nearFull()` returns true and `Ingester::flush()` can freeze it. The table moves into a read-only `Segment` and a new, empty table opens in the next numbered file:
+When a table reaches 80% of capacity, `nearFull()` returns true and the stream's writer thread calls `Ingester::flush()` to freeze it. The flush only happens after a successful `ingest()`, so every frozen packet is already in the log. The table moves into a read-only `Segment` and a new, empty table opens in the next numbered file:
 
 ```
 ticks.bin      frozen segment
@@ -47,7 +47,7 @@ ticks.bin.2    live table
 
 Each table needs its own file because the file *is* the table: reopening the same one would recover the frozen packets and let new writes change them. No packets are copied during a flush.
 
-**Current limits:** nothing calls `flush()` automatically yet, queries only search the live table, and segment files are not rediscovered after a restart (the file counter starts again at 0).
+**Current limits:** the flush check lives in the caller's writer loop rather than inside `Ingester`, queries only search the live table, and segment files are not rediscovered after a restart (the file counter starts again at 0).
 
 ### Deliberate design decisions
 
@@ -66,7 +66,7 @@ cmake --build build -j4
 ./build/zcpy_engine
 ```
 
-The binary is self-testing: it ingests a batch, sends two deliberately invalid batches (internally out-of-order; stale versus the high-water mark), runs three streams concurrently, and flushes a table twice. It exits non-zero if the gate accepts a bad batch or a table is not empty after a flush. Output from a clean run (abridged):
+The binary is self-testing: it ingests a batch, sends two deliberately invalid batches (internally out-of-order; stale versus the high-water mark), runs three streams concurrently with tables that flush zero, one, and many times, flushes a table by hand, and stress-tests the queue. It exits non-zero if the gate accepts a bad batch, a stream loses or duplicates packets, a table is not empty after a flush, or the queue returns a wrong packet. Output from a clean run (abridged):
 
 ```
 [C++] Recovered 0 packets
@@ -141,7 +141,7 @@ Without this, a second run still recovers and appends to the earlier data, but t
 - [x] `MemTable`/`Ingester::nearFull()` — detects 80%-capacity threshold, first piece of the high-water-mark flush signal
 - [x] `Ingester::table_` → `std::unique_ptr<MemTable>` — prerequisite for runtime swap; `Segment` class introduced as a dedicated read-only type (only `query`/`committed_view`/`size` — no `emplace`)
 - [x] `flush()` gives each table its own file — the new table no longer reopens the frozen segment's file; covered by a two-flush self-test
-- [ ] Wire `flush()` into the writer loop (`nearFull()` check after each `ingest()` call)
+- [x] `flush()` wired into the writer loops — each stream freezes its own table when nearly full; `total_committed()` counts frozen and live packets to prove none are lost
 - [ ] Extend `query()` across all segments (frozen + live)
 - [ ] Segment-aware restart: rediscover segment files, resume the file counter, and align WAL replay with them
 - [ ] Compaction: merge old segments into fewer, larger ones

@@ -5,6 +5,24 @@ Newest first.
 
 ---
 
+## 2026-12-26 — Streams now flush themselves
+
+**Built:** each writer thread freezes its table when it is nearly full and carries on in a new one. It stays on the writer thread, as decided in August, so no new locking was needed.
+
+**What went wrong:**
+- **It looked done before it had ever run.** The first version passed every test, but the tables were far too big to fill up, so nothing had flushed. The streams now use different table sizes to cover no flush, one flush, and many.
+- **Flushing looked like losing data.** `committed()` only counts the live table, so the number dropped after a flush even though every packet was safe. Added `total_committed()`, which counts the frozen segments too, and the program now fails if a stream's total is wrong.
+
+**Design decisions:**
+- Flush only after a successful `ingest()`. Otherwise packets that never reached the log would be frozen and never retried.
+- Work the total out from the segments instead of keeping a separate counter. A second number describing the same data can drift from it, which is what went wrong in `flush()` earlier.
+
+**Lesson:** a passing test means little if the new code never ran. Check that it was actually exercised.
+
+**Next:** `query()` across segments. Flushed packets are safe and counted, but still can't be searched.
+
+---
+
 ## 2026-12-26 — LockFreeQueue: announced packets before they were written
 
 **What went wrong:** `push()` moved `head_` forward first, then checked for space and wrote the packet. But moving `head_` is what tells the consumer a packet is ready, so the consumer could read a slot before it was filled. On a full queue it was worse: the consumer could take a packet that never existed before `push()` undid its claim, leaving `tail_` ahead of `head_` and the queue stuck forever.

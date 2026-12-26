@@ -20,6 +20,7 @@ namespace zcpy {
         [[nodiscard]] std::size_t committed() const { return table_->size(); }
         [[nodiscard]] bool nearFull() const ;
         void flush();
+        [[nodiscard]] std::size_t total_committed() const ;
     private:
         std::unique_ptr<MemTable> table_;
         uint32_t stream_id_;
