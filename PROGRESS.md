@@ -5,6 +5,20 @@ Newest first.
 
 ---
 
+## 2026-12-26 — LockFreeQueue: announced packets before they were written
+
+**What went wrong:** `push()` moved `head_` forward first, then checked for space and wrote the packet. But moving `head_` is what tells the consumer a packet is ready, so the consumer could read a slot before it was filled. On a full queue it was worse: the consumer could take a packet that never existed before `push()` undid its claim, leaving `tail_` ahead of `head_` and the queue stuck forever.
+
+**Why it went unnoticed:** the earlier test was too short to hit the bad timing reliably. The gap had been noted before, but written off as harmless with a single producer. It wasn't.
+
+**Fix:** check for space, write the packet, and only then move `head_`, using `release` so the consumer never sees the new `head_` before the data. There is nothing left to undo. This relies on having one producer and one consumer, now stated in the header.
+
+**Lesson:** publishing has to be the last step. And a concurrency test that passes only means something if it runs long enough to fail; the new one freezes on the old code.
+
+**Next:** `query()` across frozen segments, so flushed packets can be read again.
+
+---
+
 ## 2026-12-26 — flush() fixed: every table gets its own file
 
 **Bug found:** `Ingester::flush()` created its "fresh" `MemTable` with the same `filename_` as the table it had just frozen. The data lives in the file, not in the C++ object, so the new table's recovery scan found the 8 old packets and started with `size_ = 8`. New writes would also have gone into the same file the frozen `Segment` was still reading, so the segment wasn't really immutable.

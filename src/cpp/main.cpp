@@ -260,6 +260,42 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    //LockFreeQueue Test
+    zcpy::LockFreeQueue queue_head_test(256);
+    std::thread thread_head_test ([&base, &queue_head_test]() {
+        for (std::uint64_t i = 0; i < 1000000; ++i) {
+            zcpy::TelemetryPacket tht_packet = {.timestamp_ns = base + i * 1'000ULL, .value = static_cast<double>(i) * 0.1 };
+            while (!queue_head_test.push(tht_packet)) {
+            // retries until consumer has space
+            }
+        }
+
+    });
+
+    std::size_t counted_ts_errors = 0;
+    std::size_t counted_val_errors = 0;
+    // Pop until we cleared all the packets and count wrong timestamps
+    for (std::uint64_t i = 0; i < 1000000; ++i) {
+        const std::uint64_t timestamp_expected = base + i * 1'000ULL;
+        const double val_expected = static_cast<double>(i) * 0.1;
+        auto packet = queue_head_test.pop();
+        while (!packet) {
+            packet = queue_head_test.pop();   // wait for the producer
+        }
+        if (packet->timestamp_ns != timestamp_expected) {
+            counted_ts_errors++;
+        }
+        if (packet->value != val_expected) {
+            counted_val_errors++;
+        }
+    }
+    thread_head_test.join();
+    std::printf("[C++] Single producer head test reported: %zu non-matching timestamps\n", counted_ts_errors);
+    std::printf("[C++] Single producer head test reported: %zu non-matching values\n", counted_val_errors);
+    if (counted_ts_errors != 0 || counted_val_errors != 0) {
+        return EXIT_FAILURE;
+    }
+
     
 
     return EXIT_SUCCESS;

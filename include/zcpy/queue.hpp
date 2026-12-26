@@ -6,6 +6,7 @@
 
 
 namespace zcpy {
+    // Single producer, single consumer: one thread may call push(), one may call pop().
     class LockFreeQueue {
         public:
             explicit LockFreeQueue(std::size_t capacity);
