@@ -149,3 +149,7 @@ Without this, a second run still recovers and appends to the earlier data, but t
 ## Progress log
 
 Development history with rationale: [PROGRESS.md](PROGRESS.md)
+
+## License
+
+[MIT + No Capture (MITNC-1.1)](LICENSE): MIT-style rights to use, modify, distribute, and sell, except for AI labs that meet the exclusion criteria in Section 2. This is a source-available license, not an OSI-approved open-source one.
