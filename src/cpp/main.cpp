@@ -224,5 +224,43 @@ int main() {
     std::printf("[C++] Stream B committed: %zu packets\n", stream_b.committed());
     std::printf("[C++] Stream C committed: %zu packets\n", stream_c.committed());
 
+    // Flush test
+    zcpy::Ingester flush_test{"flush_test.bin", 10, 67};
+    for (std::uint64_t i = 0; i < 8; ++i) {
+            flush_test.emplace(base + i * 1'000ULL, static_cast<double>(i) * 0.1);
+    }
+
+    if (flush_test.ingest() != 8 || !flush_test.nearFull()) {
+        std::fputs("[C++] FAIL: flush test setup\n", stderr);
+        return EXIT_FAILURE;
+    }
+
+    flush_test.flush();
+    std::printf("[C++] Stream Flush Test committed: %zu packets\n", flush_test.committed());
+
+    if (flush_test.committed() != 0) {
+        std::fputs("[C++] FAIL: table not empty after flush\n", stderr);
+        return EXIT_FAILURE;
+    }
+
+    for (std::uint64_t i = 8; i < 16; ++i) {
+            flush_test.emplace(base + i * 1'000ULL, static_cast<double>(i) * 0.1);
+    }
+
+    if (flush_test.ingest() != 8 || !flush_test.nearFull()) {
+        std::fputs("[C++] FAIL: 2nd flush test setup\n", stderr);
+        return EXIT_FAILURE;
+    }
+
+    flush_test.flush();
+    std::printf("[C++] Stream 2nd Flush Test committed: %zu packets\n", flush_test.committed());
+
+    if (flush_test.committed() != 0) {
+        std::fputs("[C++] FAIL: table not empty after 2nd flush\n", stderr);
+        return EXIT_FAILURE;
+    }
+
+    
+
     return EXIT_SUCCESS;
 }

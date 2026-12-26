@@ -5,6 +5,26 @@ Newest first.
 
 ---
 
+## 2026-12-26 — flush() fixed: every table gets its own file
+
+**Bug found:** `Ingester::flush()` created its "fresh" `MemTable` with the same `filename_` as the table it had just frozen. The data lives in the file, not in the C++ object, so the new table's recovery scan found the 8 old packets and started with `size_ = 8`. New writes would also have gone into the same file the frozen `Segment` was still reading, so the segment wasn't really immutable.
+
+**Proved it first:** added a flush test to `main.cpp` (capacity 10, 8 packets, ingest, flush, expect 0 committed). Before the fix it printed `8` and exited 1.
+
+**Fixed:** `Ingester` now has a `counter_`, incremented on each flush and appended to the filename (`flush_test.bin`, `flush_test.bin.1`, `flush_test.bin.2`). `filename_` itself never changes, so suffixes don't pile up.
+
+**Verified:** the test now flushes twice, writing 8 new packets in between. Both flushes leave 0 committed and the program exits 0. Reading the files back shows packets 0–7 in the first, 8–15 in the second, and an empty third.
+
+**Design decision:** a new file per table, not reusing the old one. Overwriting it would destroy acknowledged data and change the bytes under the frozen segment; copying the data out first would break the never-copied rule. Old files only become removable once compaction has merged them or retention has expired them.
+
+**Bugs caught along the way:** the first version of the test called `ingest()` twice, so the checked call returned 0 because nothing new was left to send. The constructor definition also gained a `counter` parameter the header didn't have; replaced with a default member initializer, since callers shouldn't choose the starting number.
+
+**Also:** first build and run on Linux (Ubuntu 24.04 under WSL). The README now says Linux or macOS is required, since `mmap` isn't available natively on Windows.
+
+**Still open:** `counter_` lives only in memory. After a restart it goes back to 0, so old segments aren't found again and the next flush could reopen a file that already has data. For the same reason, the flush test needs `rm -f *.bin *.bin.*` before each run. `flush()` still isn't called from the writer loop, and `query()` still searches only the live table.
+
+---
+
 ## 2026-09-17 — Segment class + Ingester::flush(): the flush action wired up
 
 **Built:** three pieces of the flush action that have been on the roadmap since the `nearFull()` session.

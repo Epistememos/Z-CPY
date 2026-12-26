@@ -30,8 +30,12 @@ namespace zcpy {
     void Ingester::flush() {
         Segment segment(std::move(table_));
         segments_.push_back(std::move(segment));
-        table_ = std::make_unique<MemTable>(filename_, capacity_);
+        counter_++;
+        table_ = std::make_unique<MemTable>(filename_+"."+std::to_string(counter_), capacity_);
         ingested_count_ = 0;
     }
+
+    
+
 
 }

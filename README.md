@@ -22,15 +22,32 @@ Time-series ingestion (market data, sensor telemetry, metrics) is dominated by t
 | Layer | Language | Responsibility |
 |---|---|---|
 | **MemTable** | C++20 | Cache-line-aligned (64 B) slab, `mmap`-backed (`MAP_SHARED`) — writes land in the kernel page cache and *are* the file. Atomic slot claims (single-producer), startup recovery scan, `msync` flush control. Time-range queries via `std::lower_bound`/`std::upper_bound` — zero-copy reads into the mmap'd slab. |
-| **Ingestion gate** | Rust 2021 | Validates batches in place through a borrowed slice — strictly monotonic timestamps, within and across batches (all-or-nothing accept). Cross-batch high-water mark (`AtomicU64`), seeded from recovered data on startup. |
-| **FFI bridge** | [cxx](https://cxx.rs) | `TelemetryPacket` (16 B, trivially copyable) shared by layout between both languages. Batches cross as `rust::Slice` — a pointer + length, never a copy. Verified at runtime: both sides print the same buffer address. |
+| **Ingestion gate** | Rust 2021 | Validates batches in place through a borrowed slice — strictly monotonic timestamps, within and across batches (all-or-nothing accept). Per-stream high-water mark, keyed by `stream_id`, with `seed_last_ts` to restore it from recovered data on startup. |
+| **Ingester** | C++20 | One per stream: owns the live MemTable, its `stream_id`, and its frozen segments. `flush()` freezes the live table and starts a new one in its own file. |
+| **Segment** | C++20 | Read-only wrapper around a frozen MemTable: `query`, `committed_view`, `size`, and no `emplace`. |
+| **LockFreeQueue** | C++20 | Fixed-capacity ring buffer between a stream's producer and its single writer thread. |
+| **FFI bridge** | [cxx](https://cxx.rs) | `TelemetryPacket` (16 B, trivially copyable) shared by layout between both languages. Batches cross as `rust::Slice` — a pointer + length, never a copy. |
 | **Build** | CMake + [Corrosion](https://github.com/corrosion-rs/corrosion) | Single `cmake --build` drives Cargo, generates the cxx bridge, and links the Rust staticlib into the C++ executable. |
 
 ### Durability model
 
-Writes are durable via the mmap'd file: `emplace` dirties page-cache pages; the kernel flushes them lazily, `flush()` requests it explicitly (`MS_ASYNC`), and the destructor guarantees it (`MS_SYNC`). On startup, the committed packet count is recovered by scanning for the first zero timestamp (sound because `ftruncate` zero-fills and no valid packet has timestamp 0), and the validation gate is re-seeded from the recovered tail — a restarted engine rejects batches that would overlap data already on disk.
+Writes are durable via the mmap'd file: `emplace` dirties page-cache pages; the kernel flushes them lazily, `MemTable::flush()` requests it explicitly (`MS_ASYNC`), and the destructor guarantees it (`MS_SYNC`). On startup, the committed packet count is recovered by scanning for the first zero timestamp (sound because `ftruncate` zero-fills and no valid packet has timestamp 0), and the validation gate is re-seeded from the recovered tail — a restarted engine rejects batches that would overlap data already on disk.
 
-Writes are also appended to `wal.bin` before acknowledgement — same raw bytes, sequential append, cheapest possible disk write — and fsynced before returning. On startup, torn-tail detection checks `file_size % 16 != 0` and truncates any partial packet left by a crash. If the memtable is missing or has fewer packets than the WAL, the missing packets are replayed back into the memtable before normal operation resumes.
+Writes are also appended to a per-stream log, `wal_<stream_id>.bin`, before acknowledgement — same raw bytes, sequential append, cheapest possible disk write — and fsynced before returning. On startup, torn-tail detection checks `file_size % 16 != 0` and truncates any partial packet left by a crash. If the memtable is missing or has fewer packets than the WAL, the missing packets are replayed back into the memtable before normal operation resumes.
+
+### Flush and segments
+
+When a table reaches 80% of capacity, `nearFull()` returns true and `Ingester::flush()` can freeze it. The table moves into a read-only `Segment` and a new, empty table opens in the next numbered file:
+
+```
+ticks.bin      frozen segment
+ticks.bin.1    frozen segment
+ticks.bin.2    live table
+```
+
+Each table needs its own file because the file *is* the table: reopening the same one would recover the frozen packets and let new writes change them. No packets are copied during a flush.
+
+**Current limits:** nothing calls `flush()` automatically yet, queries only search the live table, and segment files are not rediscovered after a restart (the file counter starts again at 0).
 
 ### Deliberate design decisions
 
@@ -41,7 +58,7 @@ Writes are also appended to `wal.bin` before acknowledgement — same raw bytes,
 
 ## Build & run
 
-Requires CMake ≥ 3.25, a C++20 compiler, and a Rust stable toolchain. Corrosion is fetched at configure time.
+Requires Linux or macOS (on Windows, use WSL), CMake ≥ 3.25, a C++20 compiler, and a Rust stable toolchain. The storage layer uses POSIX `mmap`, so it does not build natively on Windows. Corrosion is fetched at configure time.
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Debug
@@ -49,19 +66,30 @@ cmake --build build -j4
 ./build/zcpy_engine
 ```
 
-The binary is self-testing: it ingests a batch, proves pointer identity across the FFI boundary, sends two deliberately invalid batches (internally out-of-order; stale versus the high-water mark), and exits non-zero if the gate accepts either. Run it twice — the second run recovers the first run's packets and appends after them:
+The binary is self-testing: it ingests a batch, sends two deliberately invalid batches (internally out-of-order; stale versus the high-water mark), runs three streams concurrently, and flushes a table twice. It exits non-zero if the gate accepts a bad batch or a table is not empty after a flush. Output from a clean run (abridged):
 
 ```
-[C++] Recovered 8 packets
-[C++] MemTable buffer  @ 0x104b88000  (16 packets, 256 bytes)
-[Rust] ingest_packets  @ 0x104b88000  (16 packets)      ← same address: zero-copy
-[C++] ingest_packets   → 16 packets accepted
+[C++] Recovered 0 packets
+[C++] ingest_packets   → 8 packets accepted
 [Rust] ERROR: non-monotonic timestamp 1500000000 < 2000000000
 [C++] out-of-order batch → 0 accepted (expect 0)
 [C++] stale batch        → 0 accepted (expect 0)
+[C++] Stream A committed: 1000 packets
+[C++] Stream B committed: 1000 packets
+[C++] Stream C committed: 1000 packets
+[C++] Stream Flush Test committed: 0 packets
+[C++] Stream Flush Test committed: 0 packets
 ```
 
-`memtable.bin` is the storage file; inspect it with `xxd memtable.bin` (16 bytes per packet: little-endian `u64` nanosecond timestamp + IEEE 754 `f64` value). Delete it to reset.
+`memtable.bin` is the storage file; inspect it with `xxd memtable.bin` (16 bytes per packet: little-endian `u64` nanosecond timestamp + IEEE 754 `f64` value).
+
+The flush test expects no leftover files, so clear them before each run:
+
+```bash
+rm -f *.bin *.bin.*
+```
+
+Without this, a second run still recovers and appends to the earlier data, but then stops with `FAIL: flush test setup`.
 
 ## Repository layout
 
@@ -69,13 +97,22 @@ The binary is self-testing: it ingests a batch, proves pointer identity across t
 ├── CMakeLists.txt          build orchestrator: Corrosion + cxxbridge + C++ exe
 ├── Cargo.toml / build.rs   Rust staticlib crate; cxx bridge generation
 ├── include/zcpy/
-│   └── memtable.hpp        MemTable interface (cache-aligned, single-producer)
+│   ├── memtable.hpp        MemTable interface (cache-aligned, single-producer)
+│   ├── ingester.hpp        per-stream handle: live table + frozen segments
+│   ├── segment.hpp         read-only view of a frozen table
+│   └── queue.hpp           LockFreeQueue ring buffer
+├── bench/
+│   └── bench_ingest.cpp    write, read, and durable-ingest benchmarks
 └── src/
     ├── lib.rs              #[cxx::bridge]: shared struct + FFI surface; gate state
     ├── ingestion.rs        batch validation logic (pure, testable)
+    ├── wal.rs              per-stream log: append, torn-tail repair, replay
     └── cpp/
         ├── memtable.cpp    mmap lifecycle, recovery scan, emplace, flush
-        └── main.cpp        demo + self-tests (exit 1 on gate regression)
+        ├── ingester.cpp    ingest and freeze-and-swap flush
+        ├── segment.cpp     delegates reads to the frozen table
+        ├── queue.cpp       push / pop
+        └── main.cpp        demo + self-tests (exit 1 on failure)
 ```
 
 ## Roadmap
@@ -103,8 +140,10 @@ The binary is self-testing: it ingests a batch, proves pointer identity across t
 - [x] Ring-buffer wraparound (stage 3) — power-of-2 bitmask indexing, `release`/`acquire`-paired `tail_`, proven under real backpressure: 1000 packets through a 256-capacity queue, zero drops
 - [x] `MemTable`/`Ingester::nearFull()` — detects 80%-capacity threshold, first piece of the high-water-mark flush signal
 - [x] `Ingester::table_` → `std::unique_ptr<MemTable>` — prerequisite for runtime swap; `Segment` class introduced as a dedicated read-only type (only `query`/`committed_view`/`size` — no `emplace`)
+- [x] `flush()` gives each table its own file — the new table no longer reopens the frozen segment's file; covered by a two-flush self-test
 - [ ] Wire `flush()` into the writer loop (`nearFull()` check after each `ingest()` call)
 - [ ] Extend `query()` across all segments (frozen + live)
+- [ ] Segment-aware restart: rediscover segment files, resume the file counter, and align WAL replay with them
 - [ ] Compaction: merge old segments into fewer, larger ones
 
 ## Progress log

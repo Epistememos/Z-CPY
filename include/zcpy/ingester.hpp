@@ -28,5 +28,6 @@ namespace zcpy {
         std::vector<Segment> segments_;
         std::size_t capacity_;
         std::string filename_;
+        std::size_t counter_ = 0;
     };
 }

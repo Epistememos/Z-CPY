@@ -30,3 +30,7 @@ test.bin
 stream_a.bin
 stream_b.bin
 stream_c.bin
+
+# Storage and segment files
+*.bin
+*.bin.*
